@@ -17,6 +17,7 @@ const-fnv1a-hash = "1.0.1"
 
 [dev-dependencies]
 rand = "0.9"
+tokio = { version = "1.52", features = ["rt", "macros"] }
 
 [[bench]]
 name = "benches"

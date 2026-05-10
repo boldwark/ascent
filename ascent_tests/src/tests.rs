@@ -1019,3 +1019,33 @@ fn test_multiple_rel_definitions() {
 
    assert_rels_eq!(res.r2, vec![(1,), (2,)]);
 }
+
+#[tokio::test]
+async fn test_ascent_run_async() {
+   async fn double(x: i32) -> i32 { x * 2 }
+   let res = ascent_run! {
+      relation input(i32);
+      relation output(i32);
+      input(1); input(2); input(3);
+      output(y) <-- input(x), let y = double(*x).await;
+   };
+   let mut output = res.output.clone();
+   output.sort();
+   assert_eq!(output, vec![(2,), (4,), (6,)]);
+}
+
+#[tokio::test]
+async fn test_ascent_async() {
+   async fn is_even(x: i32) -> bool { x % 2 == 0 }
+   ascent! {
+      relation number(i32);
+      relation even(i32);
+      number(x) <-- for x in 1..=6;
+      even(x) <-- number(x), if is_even(*x).await;
+   }
+   let mut prog = AscentProgram::default();
+   prog.run().await;
+   let mut evens: Vec<i32> = prog.even.iter().map(|(x,)| *x).collect();
+   evens.sort();
+   assert_eq!(evens, vec![2, 4, 6]);
+}

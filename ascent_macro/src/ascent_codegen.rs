@@ -167,21 +167,23 @@ pub(crate) fn compile_mir(mir: &AscentMir, is_ascent_run: bool) -> proc_macro2::
    };
 
    let generate_run_timeout = !is_ascent_run && mir.config.generate_run_partial;
+   let async_kw = if mir.is_async { quote! { async } } else { quote! {} };
    let run_func = if is_ascent_run {
       quote! {}
    } else if generate_run_timeout {
+      let await_kw = if mir.is_async { quote! { .await } } else { quote! {} };
       quote! {
          #[doc = "Runs the Ascent program to a fixed point."]
-         pub fn run(&mut self) {
+         pub #async_kw fn run(&mut self) {
             #![allow(clippy::all)]
-            self.run_timeout(::std::time::Duration::MAX);
+            self.run_timeout(::std::time::Duration::MAX) #await_kw;
          }
       }
    } else {
       quote! {
          #[allow(unused_imports, noop_method_call, suspicious_double_ref_op)]
          #[doc = "Runs the Ascent program to a fixed point."]
-         pub fn run(&mut self) {
+         pub #async_kw fn run(&mut self) {
             #![allow(clippy::all)]
             macro_rules! __check_return_conditions {() => {};}
             #run_usings
@@ -197,7 +199,7 @@ pub(crate) fn compile_mir(mir: &AscentMir, is_ascent_run: bool) -> proc_macro2::
       quote! {
          #[allow(unused_imports, noop_method_call, suspicious_double_ref_op)]
          #[doc = "Runs the Ascent program to a fixed point or until the timeout is reached. In case of a timeout returns false"]
-         pub fn run_timeout(&mut self, timeout: ::std::time::Duration) -> bool {
+         pub #async_kw fn run_timeout(&mut self, timeout: ::std::time::Duration) -> bool {
             let __start_time = ::ascent::internal::Instant::now();
             macro_rules! __check_return_conditions {() => {
                if timeout < ::std::time::Duration::MAX && __start_time.elapsed() >= timeout {return false;}
@@ -990,27 +992,62 @@ fn compile_mir_rule_inner(
 
                let cl1_tuple_indices_iter = quote_spanned!(cl1.rel_args_span=> __cl1_tuple_indices);
 
-               let mut cl1_conds_then_rest = quote_spanned! {bclause.rel_args_span=>
-                  #matching_dot_iter.clone().for_each(|__val|  {
-                     // TODO we may be doing excessive cloning
-                     #new_vars_assignments
-                     #conds_then_next_loop
-                  });
+               let mut cl1_conds_then_rest = if mir.is_async {
+                  quote_spanned! {bclause.rel_args_span=>
+                     for __val in #matching_dot_iter.clone() {
+                        // TODO we may be doing excessive cloning
+                        #new_vars_assignments
+                        #conds_then_next_loop
+                     }
+                  }
+               } else {
+                  quote_spanned! {bclause.rel_args_span=>
+                     #matching_dot_iter.clone().for_each(|__val|  {
+                        // TODO we may be doing excessive cloning
+                        #new_vars_assignments
+                        #conds_then_next_loop
+                     });
+                  }
                };
                for cond in cl1.cond_clauses.iter().rev() {
                   cl1_conds_then_rest = compile_cond_clause(cond, cl1_conds_then_rest);
                }
-               quote_spanned! {cl1.rel_args_span=>
-                  #cl1_var_name.#iter_all().for_each(|(__cl1_joined_columns, __cl1_tuple_indices)| {
-                     let __cl1_joined_columns = __cl1_joined_columns.tuple_of_borrowed();
-                     #(#cl1_join_vars_assignments)*
-                     if let Some(__matching) = #cl2_var_name.#index_get(&#joined_args_tuple_for_cl2) {
-                        #cl1_tuple_indices_iter.for_each(|cl1_val| {
-                           #(#cl1_vars_assignments)*
-                           #cl1_conds_then_rest
-                        });
+               if mir.is_async {
+                  quote_spanned! {cl1.rel_args_span=>
+                     for (__cl1_joined_columns, __cl1_tuple_indices) in #cl1_var_name.#iter_all() {
+                        let __cl1_joined_columns = __cl1_joined_columns.tuple_of_borrowed();
+                        #(#cl1_join_vars_assignments)*
+                        if let Some(__matching) = #cl2_var_name.#index_get(&#joined_args_tuple_for_cl2) {
+                           for cl1_val in #cl1_tuple_indices_iter {
+                              #(#cl1_vars_assignments)*
+                              #cl1_conds_then_rest
+                           }
+                        }
                      }
-                  });
+                  }
+               } else {
+                  quote_spanned! {cl1.rel_args_span=>
+                     #cl1_var_name.#iter_all().for_each(|(__cl1_joined_columns, __cl1_tuple_indices)| {
+                        let __cl1_joined_columns = __cl1_joined_columns.tuple_of_borrowed();
+                        #(#cl1_join_vars_assignments)*
+                        if let Some(__matching) = #cl2_var_name.#index_get(&#joined_args_tuple_for_cl2) {
+                           #cl1_tuple_indices_iter.for_each(|cl1_val| {
+                              #(#cl1_vars_assignments)*
+                              #cl1_conds_then_rest
+                           });
+                        }
+                     });
+                  }
+               }
+            } else if mir.is_async {
+               quote_spanned! {bclause.rel_args_span=>
+                  if let Some(__matching) = #rel_version_exp.#index_get( &#selected_args_tuple) {
+                     for __val in #matching_dot_iter {
+                        // TODO we may be doing excessive cloning
+                        #new_vars_assignments
+                        #conds_then_next_loop
+                     }
+                  }
                }
             } else {
                quote_spanned! {bclause.rel_args_span=>

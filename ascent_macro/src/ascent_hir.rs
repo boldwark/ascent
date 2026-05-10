@@ -88,6 +88,7 @@ pub(crate) struct AscentIr {
    pub signatures: Signatures,
    pub config: AscentConfig,
    pub is_parallel: bool,
+   pub is_async: bool,
 }
 
 #[derive(Clone)]
@@ -221,6 +222,7 @@ const REL_DS_ATTR: &str = "ds";
 const RECOGNIIZED_REL_ATTRS: [&str; 1] = [REL_DS_ATTR];
 
 pub(crate) fn compile_ascent_program_to_hir(prog: &AscentProgram, is_parallel: bool) -> syn::Result<AscentIr> {
+   let is_async = prog_uses_await(prog);
    let ir_rules: Vec<(IrRule, Vec<IrRelation>)> =
       prog.rules.iter().map(|r| compile_rule_to_ir_rule(r, prog)).try_collect()?;
    let config = AscentConfig::new(prog.attributes.clone(), is_parallel)?;
@@ -302,6 +304,7 @@ pub(crate) fn compile_ascent_program_to_hir(prog: &AscentProgram, is_parallel: b
       signatures,
       config,
       is_parallel,
+      is_async,
    })
 }
 
@@ -525,4 +528,56 @@ pub(crate) fn prog_get_relation<'a>(
          },
       None => Err(Error::new(name.span(), format!("relation `{}` is not defined", name))),
    }
+}
+
+fn prog_uses_await(prog: &AscentProgram) -> bool {
+   use syn::visit::Visit;
+
+   #[derive(Default)]
+   struct AwaitFinder(bool);
+   impl<'ast> Visit<'ast> for AwaitFinder {
+      fn visit_expr_await(&mut self, node: &'ast syn::ExprAwait) {
+         self.0 = true;
+         syn::visit::visit_expr_await(self, node);
+      }
+   }
+
+   let mut f = AwaitFinder::default();
+   for rule in &prog.rules {
+      for bitem in &rule.body_items {
+         match bitem {
+            BodyItemNode::Clause(bcl) => {
+               for arg in &bcl.args {
+                  f.visit_expr(arg.unwrap_expr_ref());
+               }
+               for cond in &bcl.cond_clauses {
+                  match cond {
+                     CondClause::If(c) => f.visit_expr(&c.cond),
+                     CondClause::Let(c) => f.visit_expr(&c.exp),
+                     CondClause::IfLet(c) => f.visit_expr(&c.exp),
+                  }
+               }
+            },
+            BodyItemNode::Generator(gen) => f.visit_expr(&gen.expr),
+            BodyItemNode::Cond(cond) => match cond {
+               CondClause::If(c) => f.visit_expr(&c.cond),
+               CondClause::Let(c) => f.visit_expr(&c.exp),
+               CondClause::IfLet(c) => f.visit_expr(&c.exp),
+            },
+            BodyItemNode::Agg(agg) => {
+               for arg in &agg.rel_args {
+                  f.visit_expr(arg);
+               }
+               f.visit_expr(&agg.aggregator.get_expr());
+            },
+            _ => {},
+         }
+      }
+      for hcl in &rule.head_clauses {
+         for arg in &hcl.clause().args {
+            f.visit_expr(arg);
+         }
+      }
+   }
+   f.0
 }

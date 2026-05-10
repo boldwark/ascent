@@ -28,6 +28,7 @@ pub(crate) struct AscentMir {
    pub signatures: Signatures,
    pub config: AscentConfig,
    pub is_parallel: bool,
+   pub is_async: bool,
 }
 
 pub(crate) struct MirScc {
@@ -316,6 +317,7 @@ pub(crate) fn compile_hir_to_mir(hir: &AscentIr) -> syn::Result<AscentMir> {
       signatures: hir.signatures.clone(),
       config: hir.config.clone(),
       is_parallel: hir.is_parallel,
+      is_async: hir.is_async,
    })
 }
 
